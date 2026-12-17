@@ -2,7 +2,7 @@
    Data lives in your PRIVATE repo (painless-data) and is read and saved through the
    GitHub API with a key kept on this device. This public code holds no personal data. */
 'use strict';
-const APP_VERSION = '2026.12.18-2'; // bump with CACHE in sw.js on every release
+const APP_VERSION = '2026.12.18-3'; // bump with CACHE in sw.js on every release
 const CFG_KEY = 'pp-config', CACHE_KEY = 'pp-cache2', TZ = 'Europe/London';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).has('local');
 
@@ -839,6 +839,7 @@ function render() {
   $$('[data-keep]', v).forEach(el => keep[el.id] = el.value);
   const focusId = ae && v.contains(ae) && ae.id, sel = focusId && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
   let html;
+  try {
   if (!cfg.token && !LOCAL) html = viewSetup();
   else if (!S.loaded) html = S.err ? `<div class="stack">${banner()}<button class="btn" data-act="replaceToken">Check my key</button></div>` : '<div class="empty">Loading your planner…</div>';
   else if (r === 'home') html = viewHome();
@@ -849,6 +850,10 @@ function render() {
   else if (r.startsWith('uni/')) html = viewModule(decodeURIComponent(r.slice(4)));
   else if (r === 'settings') html = viewSettings();
   else html = viewHome();
+  } catch (e) {
+    html = `<div class="stack"><div class="card bad"><b>This page hit a problem.</b><p class="small" style="margin:6px 0 0">Tell Claude this: <code>${esc(APP_VERSION)} · ${esc(r)} · ${esc((e && e.message) || String(e))}</code></p></div>
+      <div class="row wrap"><button class="btn" data-act="hardReload">Reload the app</button><button class="btn ghost" data-act="replaceToken">Enter my key again</button></div></div>`;
+  }
   v.innerHTML = html;
   for (const [id, val] of Object.entries(keep)) { const el = document.getElementById(id); if (el) el.value = val; }
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (e) {} } }
@@ -867,6 +872,7 @@ const ACT = {
     cfg.token = t; saveCfg(); S.err = null; await refresh();
     if (S.err) { cfg.token = ''; saveCfg(); render(); } else toast('Connected.');
   },
+  async hardReload() { try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) {} location.reload(); },
   replaceToken() { cfg.token = ''; saveCfg(); S.err = null; location.hash = '#home'; render(); },
   forget() { cfg.token = ''; saveCfg(); try { localStorage.removeItem(CACHE_KEY); } catch (e) {} location.reload(); },
   refresh() { refresh(); loadWeather(); loadEvents(weekStart(today()), true); },
