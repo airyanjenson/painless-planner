@@ -2,7 +2,7 @@
    Data lives in your PRIVATE repo (painless-data) and is read and saved through the
    GitHub API with a key kept on this device. This public code holds no personal data. */
 'use strict';
-const APP_VERSION = '2026.12.18-1'; // bump with CACHE in sw.js on every release
+const APP_VERSION = '2026.12.18-2'; // bump with CACHE in sw.js on every release
 const CFG_KEY = 'pp-config', CACHE_KEY = 'pp-cache2', TZ = 'Europe/London';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).has('local');
 
@@ -129,7 +129,7 @@ async function loadFile(name) {
   return { data: JSON.parse(text), sha: j.sha };
 }
 function markDirty(name) {
-  ST[name].dirty = true; persistCache(); syncDot();
+  ST[name].dirty = true; persistCache(); syncDot(); queueSpeech();
   clearTimeout(ST[name].timer); ST[name].timer = setTimeout(() => flush(name), 1200);
 }
 async function flush(name) {
@@ -443,6 +443,42 @@ function calGrid(ws) {
       ${tray.length ? `<div class="row wrap" style="gap:6px">${tray.map(x => `<button class="cal-chip tk ${S.ui.placing === x.id ? 'sel' : ''}" data-act="pickPlace" data-id="${esc(x.id)}" draggable="true" data-drag="${esc(x.id)}">${esc(x.title)}<span>${x.on ? esc(DOW[weekday(x.on) - 1]) : 'no day'}${x.est ? ' · ' + fmtMin(x.est) : ''}</span></button>`).join('')}</div>` : '<p class="muted small" style="margin:0">Everything this week has a time.</p>'}</div>`;
 }
 
+/* ================= spoken briefing (read out by the iPhone Shortcut) ================= */
+const plain = x => String(x || '').replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, '').replace(/…/g, '').replace(/\s+/g, ' ').trim();
+const sayHm = t => { const h = +t.slice(0, 2), m = +t.slice(3, 5); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'am' : 'pm'}`; };
+const sayList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+function speechFor(d) {
+  const t0 = today(), open = dayItems(d).filter(x => !x.done);
+  if (d > t0) for (const t of items('tasks')) if (!t.repeat && t.status !== 'done' && t.on && t.on < d && !open.some(x => x.t.id === t.id)) open.push({ t, d, late: true });
+  const out = [];
+  if (!open.length) out.push('Nothing is on your list today.');
+  else {
+    const named = open.slice(0, 8).map(x => plain(x.t.title) + (x.t.time ? ` at ${sayHm(x.t.time)}` : '') + (x.late ? ', carried over' : ''));
+    out.push(`You have ${open.length} thing${open.length > 1 ? 's' : ''} on your list: ${sayList(named)}${open.length > 8 ? `, plus ${open.length - 8} more` : ''}.`);
+  }
+  const due = moodleDeadlines().filter(x => x.day >= d && x.day <= addDays(d, 3) && !moodleDone(x.cmid)).map(x => `${plain(x.title)} ${x.day === d ? 'today' : 'on ' + DOW_LONG(x.day)}`);
+  if (due.length) out.push(`Due soon: ${sayList(due)}.`);
+  const hab = items('habits').filter(h => h.type !== 'break').map(h => [h, habitStats(h)]).filter(([h, s]) => s.week < s.target && !(d === t0 && s.today));
+  if (hab.length) out.push(`Habits still to do: ${sayList(hab.map(([h, s]) => plain(h.title) + (s.target < 7 ? ` (${s.week} of ${s.target} this week)` : '')))}.`);
+  const ex = items('goals').filter(g => g.kind === 'exam' && g.date >= d && g.status !== 'done').sort((a, b) => a.date.localeCompare(b.date))[0];
+  if (ex) { const n = daysBetween(d, ex.date); out.push(`${plain(ex.title.replace(/ exam$/i, ''))} exam ${n === 0 ? 'is today. Good luck' : n === 1 ? 'is tomorrow' : `in ${n} days`}.`); }
+  out.push('Have a good day.');
+  return out.join(' ');
+}
+const DOW_LONG = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+let SPEECH_T = null, SPEECH_LAST = load('pp-speech-last', '');
+function queueSpeech() { clearTimeout(SPEECH_T); SPEECH_T = setTimeout(pushSpeech, 4000); }
+async function pushSpeech() {
+  if (LOCAL || !cfg.token || !S.loaded) return;
+  try {
+    const s = settings(), days = {};
+    for (let i = 0; i < 7; i++) { const d = addDays(today(), i); days[d] = { tasks: speechFor(d) }; }
+    const body = JSON.stringify({ name: s.name || '', place: s.weather && s.weather.lat ? { lat: s.weather.lat, lon: s.weather.lon } : null, days });
+    if (body === SPEECH_LAST) return;
+    const r = await fetch(`${BRIDGE}/speech`, { method: 'PUT', headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json' }, body });
+    if (r.ok) { SPEECH_LAST = body; save('pp-speech-last', body); }
+  } catch (e) {}
+}
 /* ================= views ================= */
 const route = () => location.hash.slice(1) || 'home';
 function nav() {
@@ -658,6 +694,7 @@ async function loadModule(code) { if (MOD_CACHE[code] !== undefined) return; MOD
 
 const THEMES = [['warm', 'Warm premium', '#F6F1E9', '#9C6B3F'], ['green', 'Card Room', '#F7F5F0', '#1F5C45'], ['pink', 'Pink', '#FBF1F3', '#C2577A'], ['dark', 'Dark', '#1B1A1F', '#D9A066']];
 function viewSettings() {
+  if (!S.speakLink && cfg.token && !LOCAL && !S.speakAsked) { S.speakAsked = true; fetch(`${BRIDGE}/speech-link`, { headers: { Authorization: 'Bearer ' + cfg.token } }).then(r => r.json()).then(j => { if (j.url) { S.speakLink = j.url; if (route() === 'settings') render(); } }).catch(() => { S.speakAsked = false; }); }
   const s = settings(), h = (M.health || {}).moodle_sync;
   const st = !h ? ['', 'not run yet'] : h.status === 'error' ? ['red', 'failing'] : (Date.now() - Date.parse(h.last_ok) > 8 * 864e5) ? ['amber', 'overdue'] : ['ok', 'working'];
   return `<div class="stack">
@@ -675,6 +712,9 @@ function viewSettings() {
       <p class="small" style="margin:0">Moodle check: ${h ? `last worked ${esc(ago(h.last_ok))}. ${esc(h.message || '')}` : 'waiting for its first run.'}</p>
       <p class="small" style="margin:6px 0 0">Saving: <span class="sync"></span> ${Object.values(ST).some(x => x.err) ? esc(Object.values(ST).find(x => x.err).err) : 'everything saved to your private repo.'}</p>
       <div class="row wrap" style="margin-top:12px"><button class="btn" data-act="checkNow" ${S.checking ? 'disabled' : ''}>${S.checking ? 'Checking Moodle…' : 'Check Moodle now'}</button><button class="btn ghost" data-act="refresh">Reload my data</button></div></div>
+    <div class="card"><div class="head"><h3>Alarm briefing</h3><span class="small muted">iPhone Shortcut</span></div>
+      <p class="small" style="margin-top:0">When your alarm stops, Siri reads today's calendar, list, habits and exam countdown. This copies the private link the Shortcut needs. Keep it to yourself: anyone with it can hear your day's list.</p>
+      <div class="row wrap"><button class="btn" data-act="copySpeak" ${S.speakLink ? '' : 'disabled'}>${S.speakLink ? 'Copy Shortcut link' : 'Getting link…'}</button><button class="btn ghost" data-act="hearBriefing">Hear it now</button></div></div>
     <div class="card"><div class="head"><h3>Areas</h3></div><p class="small muted" style="margin-top:0">${areas().map(a => esc(a.name) + (a.show === false ? ' (hidden)' : '')).join(' · ')}</p><button class="btn" data-act="manageAreas">Edit areas</button></div>
     <div class="card"><div class="head"><h3>GitHub key</h3>${cfg.token ? '<span class="pill ok">saved on this device</span>' : ''}</div>
       <p class="small" style="margin-top:0">Reads and saves <b>${esc(cfg.owner)}/${esc(cfg.repo)}</b>. The key stays on this device and is only sent to GitHub.</p>
@@ -963,6 +1003,14 @@ const ACT = {
     toast('Saved.'); render();
   },
   tickMoodle(el) { tickMoodle(el.dataset.cmid); },
+  copySpeak() { navigator.clipboard.writeText(S.speakLink).then(() => toast('Shortcut link copied. Paste it into the Shortcut.'), () => openSheet(`<h2>Shortcut link</h2><p class="small">Press and hold to copy:</p><textarea readonly style="width:100%;height:120px;font-size:14px">${esc(S.speakLink)}</textarea>`)); },
+  async hearBriefing() {
+    SPEECH_LAST = ''; await pushSpeech();
+    try { const r = await fetch(`${BRIDGE}/say-preview`, { headers: { Authorization: 'Bearer ' + cfg.token } }), j = await r.json(); if (!r.ok) throw new Error(j.error);
+      S.briefText = j.text; openSheet(`<div class="eyebrow">What Siri will say</div><p style="font-size:17px;line-height:1.5">${esc(j.text)}</p><button class="btn primary" data-act="speakIt">Read it aloud</button>`);
+    } catch (e) { toast('Could not get the briefing: ' + (e.message || 'no connection')); }
+  },
+  speakIt() { const u = new SpeechSynthesisUtterance(S.briefText || ''); u.lang = 'en-GB'; speechSynthesis.cancel(); speechSynthesis.speak(u); },
   weekView(el) { S.ui.weekView = el.dataset.v; render(); },
   calRefresh() { loadEvents(addDays(weekStart(today()), 7 * S.ui.weekOff), true); toast('Refreshing your calendar…'); },
   pickPlace(el) { S.ui.placing = S.ui.placing === el.dataset.id ? null : el.dataset.id; render(); },
@@ -1023,4 +1071,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) Objec
 
 if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
-refresh(S.loaded).then(() => { loadWeather(); loadEvents(weekStart(today())); });
+refresh(S.loaded).then(() => { loadWeather(); loadEvents(weekStart(today())); queueSpeech(); });
