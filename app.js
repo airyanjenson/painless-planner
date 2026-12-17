@@ -2,7 +2,7 @@
    Reads your PRIVATE data repo through the GitHub API with a key stored only on
    this device. This public code holds no personal data. */
 'use strict';
-const APP_VERSION = '2026.12.17-1'; // bump with CACHE in sw.js on every release
+const APP_VERSION = '2026.12.17-2'; // bump with CACHE in sw.js on every release
 const CFG_KEY = 'pp-config', CACHE_KEY = 'pp-cache';
 const TZ = 'Europe/London';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).has('local');
@@ -205,6 +205,7 @@ function viewToday() {
     <p class="tiny muted" style="text-align:center;margin:0">Updated from GitHub ${esc(ago(d.fetchedAt))} · <button class="linkbtn tiny muted" data-act="refresh">refresh</button></p>
   </div>`;
 }
+function viewUrl(u) { try { const x = new URL(u); x.searchParams.delete('forcedownload'); return x.protocol === 'https:' ? esc(x.href) : '#'; } catch (e) { return '#'; } }
 const tidy = t => String(t || '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 const niceDates = s => String(s || '').replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z/g, m => fmtWhen(m));
 function greeting() { const h = +new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' }).format(new Date()); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
@@ -250,7 +251,8 @@ function viewModule(code) {
       return `<details class="sec" data-sec="${esc(code + si)}" ${open ? 'open' : ''}><summary><span>${esc(s.name)}</span><span class="tiny muted">${items.length}</span></summary>
         ${items.map(i => (i.files && i.files.length ? i.files : [null]).map(f => {
           const name = f ? f.name : i.name, ext = f ? (i.type === 'page' ? 'page' : (name.split('.').pop() || '').slice(0, 4)) : i.type;
-          const read = f && f.text ? `<button class="linkbtn" data-act="read" data-path="${esc(f.text)}" data-title="${esc(i.type === 'page' ? i.name : name)}" data-url="${esc(f.url || i.url)}">${esc(i.type === 'page' ? i.name : name)}</button>` : `<a href="${safeUrl(i.link || (f && f.url) || i.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(name)}</a>`;
+          const href = viewUrl(i.type === 'page' ? i.url : (i.link || (f && f.url) || i.url));
+          const read = `<a href="${href}" target="_blank" rel="noopener" style="color:inherit">${esc(i.type === 'page' ? i.name : name)}</a>`;
           return `<div class="file"><span class="kind">${esc(ext)}</span><div class="grow">${read}${f && f.note ? `<div class="tiny muted">${esc(f.note)}</div>` : ''}</div></div>`;
         }).join('')).join('')}</details>`;
     }).join('') || '<p class="muted">Nothing matches that search.</p>';
@@ -261,7 +263,7 @@ function viewModule(code) {
     <div class="card"><div class="head"><h3>Deadlines</h3></div>${dls.length ? `<div class="list">${dls.map(x => deadlineRow(x, false)).join('')}</div>` : '<p class="muted" style="margin:0">None on Moodle right now.</p>'}</div>
     <div class="card"><div class="head"><h3>Announcements</h3><span class="small muted">${anns.length}</span></div>
       ${anns.length ? `<div class="list">${anns.slice(0, 12).map(a => `<details class="li" style="display:block"><summary style="cursor:pointer;list-style:none"><div class="t">${esc(a.subject)}</div><div class="m">${esc(a.author)} · ${esc(fmtWhen(a.posted))}</div></summary><div class="ann-text">${esc(a.text)}</div><a class="small" href="${safeUrl(a.url)}" target="_blank" rel="noopener">Open on Moodle</a></details>`).join('')}</div>` : '<p class="muted" style="margin:0">No announcements.</p>'}</div>
-    <div class="card"><div class="head"><h3>Files and pages</h3></div>
+    <div class="card"><div class="head"><h3>Files and pages</h3><span class="tiny muted">opens on Moodle</span></div>
       <input type="search" id="mod-q" placeholder="Search this module" value="${esc(S.ui.q || '')}" style="margin-bottom:6px" aria-label="Search this module">${files}</div>
   </div>`;
 }
