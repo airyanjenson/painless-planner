@@ -2,7 +2,7 @@
    Data lives in your PRIVATE repo (painless-data) and is read and saved through the
    GitHub API with a key kept on this device. This public code holds no personal data. */
 'use strict';
-const APP_VERSION = '2026.12.18-4'; // bump with CACHE in sw.js on every release
+const APP_VERSION = '2026.12.18-5'; // bump with CACHE in sw.js on every release
 const CFG_KEY = 'pp-config', CACHE_KEY = 'pp-cache2', TZ = 'Europe/London';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).has('local');
 
@@ -450,20 +450,22 @@ const sayList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' a
 function speechFor(d) {
   const t0 = today(), open = dayItems(d).filter(x => !x.done);
   if (d > t0) for (const t of items('tasks')) if (!t.repeat && t.status !== 'done' && t.on && t.on < d && !open.some(x => x.t.id === t.id)) open.push({ t, d, late: true });
+  open.sort((a, b) => (a.t.time || '99').localeCompare(b.t.time || '99'));
   const out = [];
-  if (!open.length) out.push('Nothing is on your list today.');
+  if (!open.length) out.push('Your list. Nothing planned today, so pick one thing that moves you forward.');
   else {
-    const named = open.slice(0, 8).map(x => plain(x.t.title) + (x.t.time ? ` at ${sayHm(x.t.time)}` : '') + (x.late ? ', carried over' : ''));
-    out.push(`You have ${open.length} thing${open.length > 1 ? 's' : ''} on your list: ${sayList(named)}${open.length > 8 ? `, plus ${open.length - 8} more` : ''}.`);
+    const lead = ['First', 'Next', 'Then', 'After that', 'Also', 'And'];
+    const shown = open.slice(0, 6), lines = shown.map((x, i) => `${i === shown.length - 1 && i > 0 ? 'Finally' : lead[i]}, ${plain(x.t.title)}${x.t.time ? `, at ${sayHm(x.t.time)}` : ''}.`);
+    out.push(`Your list. ${open.length === 1 ? 'Just one thing today.' : `${open.length} things today.`} ${lines.join(' ')}${open.length > 6 ? ` Plus ${open.length - 6} more in the app.` : ''}`);
+    const late = open.filter(x => x.late).length; if (late) out.push(`${late === 1 ? 'One of these was' : late + ' of these were'} carried over, so get ${late === 1 ? 'it' : 'them'} done early.`);
   }
-  const due = moodleDeadlines().filter(x => x.day >= d && x.day <= addDays(d, 3) && !moodleDone(x.cmid)).map(x => `${plain(x.title)} ${x.day === d ? 'today' : 'on ' + DOW_LONG(x.day)}`);
-  if (due.length) out.push(`Due soon: ${sayList(due)}.`);
+  const due = moodleDeadlines().filter(x => x.day >= d && x.day <= addDays(d, 3) && !moodleDone(x.cmid)).map(x => `${plain(x.title)}, ${x.day === d ? 'today' : 'on ' + DOW_LONG(x.day)}.`);
+  if (due.length) out.push(`Due soon. ${due.join(' ')}`);
   const hab = items('habits').filter(h => h.type !== 'break').map(h => [h, habitStats(h)]).filter(([h, s]) => s.week < s.target && !(d === t0 && s.today));
-  if (hab.length) out.push(`Habits still to do: ${sayList(hab.map(([h, s]) => plain(h.title) + (s.target < 7 ? ` (${s.week} of ${s.target} this week)` : '')))}.`);
+  if (hab.length) out.push(`Habits. ${hab.map(([h, s]) => `${plain(h.title)}${s.target < 7 ? `, ${s.week} of ${s.target} this week` : ''}.`).join(' ')}`);
   const ex = items('goals').filter(g => g.kind === 'exam' && g.date >= d && g.status !== 'done').sort((a, b) => a.date.localeCompare(b.date))[0];
-  if (ex) { const n = daysBetween(d, ex.date); out.push(`${plain(ex.title.replace(/ exam$/i, ''))} exam ${n === 0 ? 'is today. Good luck' : n === 1 ? 'is tomorrow' : `in ${n} days`}.`); }
-  out.push('Have a good day.');
-  return out.join(' ');
+  if (ex) { const n = daysBetween(d, ex.date), name = plain(ex.title.replace(/ exam$/i, '')); out.push(n === 0 ? `${name} exam is today. You've prepared for this. Good luck.` : n === 1 ? `${name} exam is tomorrow. Final push.` : `${n} days until ${name}. Every session counts.`); }
+  return out.join('\n\n');
 }
 const DOW_LONG = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 let SPEECH_T = null, SPEECH_LAST = load('pp-speech-last', '');
@@ -473,7 +475,7 @@ async function pushSpeech() {
   try {
     const s = settings(), days = {};
     for (let i = 0; i < 7; i++) { const d = addDays(today(), i); days[d] = { tasks: speechFor(d) }; }
-    const body = JSON.stringify({ name: s.name || '', place: s.weather && s.weather.lat ? { lat: s.weather.lat, lon: s.weather.lon } : null, days });
+    const body = JSON.stringify({ name: s.name || '', motto: s.motto || '', place: s.weather && s.weather.lat ? { lat: s.weather.lat, lon: s.weather.lon } : null, days });
     if (body === SPEECH_LAST) return;
     const r = await fetch(`${BRIDGE}/speech`, { method: 'PUT', headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json' }, body });
     if (r.ok) { SPEECH_LAST = body; save('pp-speech-last', body); }
