@@ -1,7 +1,7 @@
 /* Painless Planner service worker: keeps the app itself available offline.
    Bump CACHE on every release, or phones keep running the old app.
    Your data is never cached here: it comes from GitHub each time. */
-const CACHE = 'painless-2026.12.17-2';
+const CACHE = 'painless-2026.12.17-3';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
