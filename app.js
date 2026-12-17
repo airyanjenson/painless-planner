@@ -2,7 +2,7 @@
    Data lives in your PRIVATE repo (painless-data) and is read and saved through the
    GitHub API with a key kept on this device. This public code holds no personal data. */
 'use strict';
-const APP_VERSION = '2026.12.18-3'; // bump with CACHE in sw.js on every release
+const APP_VERSION = '2026.12.18-4'; // bump with CACHE in sw.js on every release
 const CFG_KEY = 'pp-config', CACHE_KEY = 'pp-cache2', TZ = 'Europe/London';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).has('local');
 
@@ -831,7 +831,7 @@ function planWeekSheet() {
 }
 
 /* ================= render ================= */
-const curTheme = () => cfg.theme || settings().theme || 'warm';
+const curTheme = () => [cfg.theme, settings().theme, 'warm'].find(t => THEMES.some(x => x[0] === t));
 function applyTheme() { document.documentElement.dataset.theme = curTheme(); const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); $$('meta[name="theme-color"]').forEach(m => m.content = bg || '#F6F1E9'); }
 function render() {
   applyTheme(); nav();
