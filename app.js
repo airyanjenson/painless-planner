@@ -2,7 +2,7 @@
    Data lives in your PRIVATE repo (painless-data) and is read and saved through the
    GitHub API with a key kept on this device. This public code holds no personal data. */
 'use strict';
-const APP_VERSION = '2026.12.17-3'; // bump with CACHE in sw.js on every release
+const APP_VERSION = '2026.12.17-4'; // bump with CACHE in sw.js on every release
 const CFG_KEY = 'pp-config', CACHE_KEY = 'pp-cache2', TZ = 'Europe/London';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).has('local');
 
@@ -440,22 +440,26 @@ function viewHome() {
 function viewPlan() {
   const tab = S.ui.planTab;
   return `<div class="stack">
-    <div class="row between wrap"><div><div class="eyebrow">Plan</div><h1>${tab === 'today' ? 'Today' : tab === 'week' ? 'This week' : 'All tasks'}</h1></div>
-      <div class="seg" role="group" aria-label="Plan view">${[['today', 'Today'], ['week', 'Week'], ['all', 'All tasks']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="planTab" data-v="${k}">${l}</button>`).join('')}</div></div>
+    <div class="row between wrap"><div><div class="eyebrow">Plan</div><h1>${tab === 'today' ? 'Today' : tab === 'tomorrow' ? 'Tomorrow' : tab === 'week' ? 'This week' : 'All tasks'}</h1></div>
+      <div class="seg" role="group" aria-label="Plan view">${[['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'Week'], ['all', 'All']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="planTab" data-v="${k}">${l}</button>`).join('')}</div></div>
     ${banner()}
-    ${tab === 'today' ? planToday() : tab === 'week' ? planWeek() : planAll()}
+    ${tab === 'today' ? planToday() : tab === 'tomorrow' ? planToday(addDays(today(), 1)) : tab === 'week' ? planWeek() : planAll()}
   </div>`;
 }
-function planToday() {
-  const t = today(), list = dayItems(t), open = list.filter(x => !x.done), done = list.filter(x => x.done);
+function planToday(day) {
+  const isTom = !!day, t = day || today(), list = dayItems(t), open = list.filter(x => !x.done), done = list.filter(x => x.done);
   const groups = [['late', 'Carried over'], ['morning', 'Morning'], ['afternoon', 'Afternoon'], ['evening', 'Evening'], ['any', 'Any time']];
   const grp = x => x.late ? 'late' : (x.t.part || 'any');
-  return `<div class="addbar"><input type="text" id="qa-plan" placeholder="Add: collect jeans fri · SimVenture every 2 days 30m" aria-label="Add a task" data-keep><button class="btn sm primary" data-act="quickAdd" data-src="qa-plan" data-def="today">Add</button></div>
+  const unplanned = items('tasks').filter(x => x.status !== 'done' && !x.on && !x.repeat);
+  return `${isTom ? `<p class="small muted" style="margin:0">Plan ${esc(fmtLong(t))}. Anything you add here goes on tomorrow.</p>` : ''}
+    <div class="addbar"><input type="text" id="qa-plan" placeholder="${isTom ? 'Add for tomorrow: gym morning, essay 2h' : 'Add: collect jeans fri · SimVenture every 2 days 30m'}" aria-label="Add a task" data-keep><button class="btn sm primary" data-act="quickAdd" data-src="qa-plan" data-on="${t}">Add</button></div>
     <p class="tiny muted" style="margin:-6px 4px 0">Type naturally: a day (fri, tomorrow, 20 jan), a time (1h, 30m), "every 2 days", "morning", "#uni". Tap ⋯ on a task to move it, log part of it or remove it from today.</p>
-    <div class="card"><div class="head"><h3>${open.length} to do</h3>${open.length > 1 ? `<button class="btn sm" data-act="tickAll">Tick all done</button>` : ''}</div>
+    <div class="card"><div class="head"><h3>${open.length} ${isTom ? 'planned' : 'to do'}</h3>${open.length > 1 && !isTom ? `<button class="btn sm" data-act="tickAll">Tick all done</button>` : ''}</div>
       ${open.length ? groups.map(([k, l]) => { const g = open.filter(x => grp(x) === k); return g.length ? `<div class="sect">${l}</div><div class="list">${g.map(x => itemRow(x)).join('')}</div>` : ''; }).join('') : '<p class="muted" style="margin:0">Nothing left for today.</p>'}
       ${done.length ? `<div class="sect">Done today</div><div class="list">${done.map(x => itemRow(x)).join('')}</div>` : ''}</div>
-    <div class="card"><div class="head"><h3>Habits</h3></div>${habitChips()}</div>`;
+    ${isTom ? `<div class="card"><div class="head"><h3>Pick from your tasks</h3><span class="small muted">${unplanned.length} without a day</span></div>
+      ${unplanned.length ? `<div class="list">${unplanned.sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || (b.created || 0) - (a.created || 0)).slice(0, 15).map(x => `<div class="li"><div class="grow"><div class="t">${esc(x.title)}</div><div class="m">${esc(areaOf(x.area).name)}${x.est ? ' · ' + fmtMin(x.est) : ''}${x.due ? ' · due ' + esc(relDay(x.due)) : ''}</div></div><button class="btn sm" data-act="assign" data-id="${esc(x.id)}" data-v="${t}">Add</button></div>`).join('')}</div>` : '<p class="muted small" style="margin:0">Every task has a day.</p>'}</div>`
+      : `<div class="card"><div class="head"><h3>Habits</h3></div>${habitChips()}</div>`}`;
 }
 function planWeek() {
   const ws = addDays(weekStart(today()), 7 * S.ui.weekOff), unplanned = items('tasks').filter(x => x.status !== 'done' && !x.on && !x.repeat);
@@ -700,7 +704,7 @@ function render() {
   if (!cfg.token && !LOCAL) html = viewSetup();
   else if (!S.loaded) html = S.err ? `<div class="stack">${banner()}<button class="btn" data-act="replaceToken">Check my key</button></div>` : '<div class="empty">Loading your planner…</div>';
   else if (r === 'home') html = viewHome();
-  else if (r === 'plan') html = viewPlan();
+  else if (r === 'plan' || r.startsWith('plan/')) { if (r.startsWith('plan/')) S.ui.planTab = r.slice(5); html = viewPlan(); }
   else if (r === 'goals') html = viewGoals();
   else if (r === 'areas') html = viewAreas();
   else if (r.startsWith('area/')) html = viewArea(decodeURIComponent(r.slice(5)));
@@ -729,7 +733,7 @@ const ACT = {
   forget() { cfg.token = ''; saveCfg(); try { localStorage.removeItem(CACHE_KEY); } catch (e) {} location.reload(); },
   refresh() { refresh(); loadWeather(); },
   theme(el) { cfg.theme = el.dataset.v; saveCfg(); render(); },
-  planTab(el) { S.ui.planTab = el.dataset.v; render(); },
+  planTab(el) { S.ui.planTab = el.dataset.v; if (location.hash !== '#plan') history.replaceState(null, '', '#plan'); render(); },
   weekOff(el) { S.ui.weekOff = +el.dataset.v; render(); },
   allArea(el) { S.ui.allArea = el.dataset.v; render(); },
   allDone() { S.ui.allDone = !S.ui.allDone; render(); },
@@ -737,7 +741,7 @@ const ACT = {
     const inp = $('#' + el.dataset.src), raw = (inp.value || '').trim(); if (!raw) { inp.focus(); return; }
     const p = parseQuick(raw); if (!p.title) { toast('Add a few words about the task.'); return; }
     const toToday = el.dataset.def === 'today' || el.dataset.src === 'qa-home';
-    const fields = { title: p.title, area: el.dataset.area || p.area || 'life', est: p.est, due: p.due, part: p.part, repeat: p.repeat, on: p.on || (toToday || p.repeat ? today() : undefined) };
+    const fields = { title: p.title, area: el.dataset.area || p.area || 'life', est: p.est, due: p.due, part: p.part, repeat: p.repeat, on: p.on || el.dataset.on || (toToday || p.repeat ? today() : undefined) };
     for (const k of Object.keys(fields)) if (fields[k] === undefined) delete fields[k];
     const t = newTask(fields); inp.value = '';
     const desc = describeParse(p);
@@ -776,7 +780,7 @@ const ACT = {
   },
   moveTo(el) { const t = clone(task(el)), before = t.on; t.on = el.dataset.v; upsert('tasks', t); closeSheet(); toast(`Moved to ${relDay(t.on)}`, () => { const x = clone(get('tasks', t.id)); if (before) x.on = before; else delete x.on; upsert('tasks', x); render(); }); render(); },
   moveDate(el) { const v = $('#mv-date').value; if (!v) { toast('Pick a date first.'); return; } el.dataset.v = v; ACT.moveTo(el); },
-  assign(el) { const t = clone(task(el)); t.on = el.dataset.v; upsert('tasks', t); toast(`${t.title}: ${relDay(t.on)}`); planWeekSheet(); render(); },
+  assign(el) { const t = clone(task(el)); t.on = el.dataset.v; upsert('tasks', t); toast(`${t.title}: ${relDay(t.on)}`); if (!$('#scrim').hidden) planWeekSheet(); render(); },
   unplan(el) { const t = clone(task(el)), before = t.on; delete t.on; upsert('tasks', t); closeSheet(); toast('Removed from the day. It\'s still in All tasks.', () => { const x = clone(get('tasks', t.id)); x.on = before; upsert('tasks', x); render(); }); render(); },
   skipOcc(el) { const t = task(el), d = el.dataset.d || today(); logSet(`skip:${t.id}:${d}`, { kind: 'skip', ref: t.id, d }); closeSheet(); toast(`Skipped ${relDay(d)}`, () => { logSet(`skip:${t.id}:${d}`, null); render(); }); render(); },
   stopRepeatId(el) { const t = clone(task(el)); t.until = addDays(today(), -1); if (t.until < (t.start || today())) t.status = 'done'; upsert('tasks', t); closeSheet(); toast('It won\'t repeat any more. Past ticks are kept.'); render(); },
