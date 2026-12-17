@@ -139,3 +139,29 @@ details.sec[open]>summary::after{content:"−"}
 .sync{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
 .sync.pending{background:var(--amber)} .sync.err{background:var(--red)}
 @media (max-width:420px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.tile b{font-size:20px}.fgrid{grid-template-columns:1fr}}
+
+/* calendar */
+.cal-wrap{overflow-x:auto;margin:0 -16px;padding:0 16px;-webkit-overflow-scrolling:touch}
+.cal{display:grid;grid-template-columns:44px repeat(var(--cols),minmax(112px,1fr));min-width:calc(44px + 7 * 112px)}
+.cal-dh{padding:6px 4px;border-bottom:1px solid var(--line);font-size:13px;position:sticky;top:0;background:var(--bg);z-index:2}
+.cal-dh.today b{color:var(--accent)}
+.cal-ad{display:flex;flex-direction:column;gap:3px;margin-top:4px;min-height:4px}
+.cal-gut{font-size:11px;color:var(--muted);text-align:right;padding-right:6px}
+.cal-gut div{transform:translateY(-6px)}
+.cal-col{position:relative;border-left:1px solid var(--line);background-image:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px 48px);cursor:copy}
+.cal-col.today{background-color:color-mix(in srgb,var(--accent) 5%,transparent)}
+.cal-b{position:absolute;left:3px;right:3px;border-radius:8px;padding:3px 6px;font-size:12px;line-height:1.25;overflow:hidden;cursor:pointer;display:flex;flex-direction:column}
+.cal-b b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-b span{font-size:11px;opacity:.8}
+.cal-b.ev{background:color-mix(in srgb,var(--ev,#6B7C93) 18%,var(--card));border-left:3px solid var(--ev,#6B7C93);color:var(--text)}
+.cal-b.tk{background:var(--accent);color:var(--on-accent);cursor:grab}
+.cal-b.tk.done{opacity:.55}
+.cal-now{position:absolute;left:0;right:0;height:2px;background:var(--red);z-index:3}
+.cal-chip{display:block;width:100%;text-align:left;font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.cal-chip span{display:block;font-size:10px;color:var(--muted)}
+.cal-chip.exam{color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,transparent)}
+.cal-chip.due{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 40%,transparent)}
+.cal-chip.tk{border-color:var(--accent);cursor:grab}
+.card .cal-chip.tk{display:inline-block;width:auto;max-width:100%;font-size:13px;padding:6px 10px}
+.cal-chip.sel{background:var(--accent);color:var(--on-accent)}
+.cal-chip.sel span{color:inherit}

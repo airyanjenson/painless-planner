@@ -2,7 +2,7 @@
    Data lives in your PRIVATE repo (painless-data) and is read and saved through the
    GitHub API with a key kept on this device. This public code holds no personal data. */
 'use strict';
-const APP_VERSION = '2026.12.17-4'; // bump with CACHE in sw.js on every release
+const APP_VERSION = '2026.12.18-1'; // bump with CACHE in sw.js on every release
 const CFG_KEY = 'pp-config', CACHE_KEY = 'pp-cache2', TZ = 'Europe/London';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).has('local');
 
@@ -181,8 +181,8 @@ async function refresh(quiet) {
 /* ================= data helpers ================= */
 const items = n => Object.values(ST[n].data.items || {}).filter(x => !x.del);
 const get = (n, id) => { const x = (ST[n].data.items || {})[id]; return x && !x.del ? x : null; };
-function upsert(n, obj) { obj.u = Date.now(); (ST[n].data.items = ST[n].data.items || {})[obj.id] = obj; markDirty(n); }
-function remove(n, id) { (ST[n].data.items = ST[n].data.items || {})[id] = { id, del: 1, u: Date.now() }; markDirty(n); }
+function upsert(n, obj) { const old = n === 'tasks' ? (ST.tasks.data.items || {})[obj.id] : null; obj.u = Date.now(); (ST[n].data.items = ST[n].data.items || {})[obj.id] = obj; markDirty(n); if (n === 'tasks' && calRelevant(old, obj)) queueBridge(obj.id); }
+function remove(n, id) { const old = (ST[n].data.items || {})[id]; (ST[n].data.items = ST[n].data.items || {})[id] = { id, del: 1, u: Date.now() }; markDirty(n); if (n === 'tasks' && old && old.on && old.time) queueBridge(id); }
 const settings = () => ST.settings.data;
 function setSettings(fn) { fn(ST.settings.data); ST.settings.data.u = Date.now(); markDirty('settings'); }
 function ensureSettings() { const s = settings(); const d = DEFAULT_SETTINGS(); for (const k in d) if (s[k] === undefined) s[k] = d[k]; }
@@ -223,7 +223,7 @@ function dayItems(d) { // everything planned for a day
     if (t.on === d || (d === today() && t.on && t.on < d)) out.push({ t, d, late: t.on < d, done: false });
   }
   const rank = x => (x.done ? 100 : 0) + (x.t.star ? 0 : 10) + (x.late ? 0 : 1);
-  return out.sort((a, b) => rank(a) - rank(b) || (a.t.due || '9').localeCompare(b.t.due || '9') || (a.t.created || 0) - (b.t.created || 0));
+  return out.sort((a, b) => rank(a) - rank(b) || (a.t.time || '99').localeCompare(b.t.time || '99') || (a.t.due || '9').localeCompare(b.t.due || '9') || (a.t.created || 0) - (b.t.created || 0));
 }
 function completeTask(t, d = today(), quiet) {
   const chips = chipsFor(t);
@@ -316,9 +316,9 @@ const modName = code => { const m = modules().find(x => x.code === code); return
 const moodleDone = cmid => !!(M.done && M.done.deadlines && M.done.deadlines[cmid]);
 const moodleDeadlines = () => ((M.deadlines && M.deadlines.deadlines) || []).map(d => ({ ...d, day: londonDay(new Date(d.due)) }));
 function fixedOn(d) {
-  const wd = DOW[weekday(d) - 1], out = [];
-  for (const r of ((M.timetable || {}).recurring) || []) if ((r.days || []).includes(wd)) out.push({ label: r.label, when: r.start ? `${r.start}–${r.end}` : (r.window || '') });
-  return out;
+  const wd = DOW[weekday(d) - 1], out = eventsOn(d).map(e => ({ label: e.title, when: e.allDay ? 'all day' : `${hm(londonMin(e.start))}–${hm(londonMin(e.end))}`, sort: e.allDay ? -1 : londonMin(e.start), cal: e.cal }));
+  for (const r of ((M.timetable || {}).recurring) || []) if ((r.days || []).includes(wd) && !out.some(o => o.label.toLowerCase() === r.label.toLowerCase())) out.push({ label: r.label, when: r.start ? `${r.start}–${r.end}` : (r.window || ''), sort: r.start ? +r.start.slice(0, 2) * 60 + +r.start.slice(3) : 2000 });
+  return out.sort((a, b) => a.sort - b.sort);
 }
 async function tickMoodle(cmid) {
   const done = clone(M.done || { deadlines: {} }); done.deadlines = done.deadlines || {};
@@ -349,6 +349,100 @@ async function loadWeather() {
   } catch (e) {}
 }
 
+
+/* ================= calendar (live through the Painless bridge) ================= */
+const BRIDGE = 'https://painless-bridge.airyanjenson.workers.dev';
+const CAL = { weeks: load('pp-cal', {}), loading: {}, err: null };
+const CAL_H0 = 7, CAL_H1 = 24, CAL_PX = 0.8; // 07:00-24:00, pixels per minute
+function tzOffMin(utcMs) { // minutes London is ahead of UTC at that moment
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(new Date(utcMs)).filter(x => x.type !== 'literal').map(x => [x.type, +x.value]));
+  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - utcMs) / 60000);
+}
+function londonToIso(day, hm) { const [h, m] = hm.split(':').map(Number), g = Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10), h, m); let t = g - tzOffMin(g) * 60000; t = g - tzOffMin(t) * 60000; return new Date(t).toISOString(); }
+const londonMin = iso => { const d = new Date(iso); return Math.round((d.getTime() / 60000 + tzOffMin(d.getTime())) % 1440 + 1440) % 1440; };
+const hm = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+async function loadEvents(ws, force) {
+  if (CAL.loading[ws] || (!force && CAL.weeks[ws] && Date.now() - CAL.weeks[ws].at < 120000)) return;
+  CAL.loading[ws] = true;
+  try {
+    let events;
+    if (LOCAL) { const r = await fetch('_local/calendar-sample.json', { cache: 'no-store' }); events = r.ok ? (await r.json()).events : []; }
+    else {
+      if (!cfg.token) return;
+      const r = await fetch(`${BRIDGE}/events?from=${ws}&to=${addDays(ws, 6)}`, { headers: { Authorization: 'Bearer ' + cfg.token }, cache: 'no-store' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `The calendar bridge said ${r.status}.`);
+      events = j.events || []; CAL.err = (j.errors || [])[0] || null;
+    }
+    CAL.weeks[ws] = { events, at: Date.now() };
+    const keep = Object.keys(CAL.weeks).sort().slice(-4); save('pp-cal', Object.fromEntries(keep.map(k => [k, CAL.weeks[k]])));
+  } catch (e) { CAL.err = e.message || 'Could not reach your calendar.'; }
+  CAL.loading[ws] = false;
+  if (['plan', 'home'].includes(route().split('/')[0])) render();
+}
+function eventsOn(d) { // calendar events for a London day; Painless copies of tasks are shown as the tasks themselves
+  const w = CAL.weeks[weekStart(d)]; if (!w) return [];
+  return w.events.filter(e => (e.allDay ? (e.start <= d && e.end > d) : londonDay(new Date(e.start)) === d) && !(e.cal === 'Painless' && e.task && get('tasks', e.task)));
+}
+/* keep the Painless calendar in step with tasks that have a day and a time */
+const BQ = {};
+function queueBridge(id) { clearTimeout(BQ[id]); BQ[id] = setTimeout(() => bridgeSync(id), 900); }
+async function bridgeSync(id) {
+  if (LOCAL || !cfg.token) return;
+  const t = get('tasks', id);
+  try {
+    let r;
+    if (t && t.on && t.time) {
+      const start = londonToIso(t.on, t.time), mins = t.est || 60;
+      r = await fetch(`${BRIDGE}/painless/${encodeURIComponent(id)}`, { method: 'PUT', headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: (t.status === 'done' ? '✓ ' : '') + t.title, start, end: new Date(Date.parse(start) + mins * 60000).toISOString(), notes: t.notes || '', task: id }) });
+    } else r = await fetch(`${BRIDGE}/painless/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + cfg.token } });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `bridge said ${r.status}`);
+  } catch (e) { toast('Apple Calendar not updated yet: ' + (e.message || 'no connection') + '. It will retry.'); setTimeout(() => bridgeSync(id), 60000); }
+}
+function calRelevant(o, n) { const has = x => x && !x.del && x.on && x.time; return (has(o) || has(n)) && (!o || !n || o.on !== n.on || o.time !== n.time || o.est !== n.est || o.title !== n.title || o.status !== n.status || !!o.del !== !!n.del || o.notes !== n.notes); }
+function placeTask(id, day, mins) {
+  const t = clone(get('tasks', id)); if (!t) return;
+  const before = { on: t.on, time: t.time }; mins = Math.max(CAL_H0 * 60, Math.min(CAL_H1 * 60 - 15, Math.round(mins / 15) * 15));
+  t.on = day; t.time = hm(mins); if (!t.est) t.est = 60; upsert('tasks', t); S.ui.placing = null;
+  toast(`${t.title}: ${fmtDay(day)} ${t.time} · in your Painless calendar`, () => { const x = clone(get('tasks', id)); if (before.on) x.on = before.on; else delete x.on; if (before.time) x.time = before.time; else delete x.time; upsert('tasks', x); render(); });
+  render();
+}
+function calGrid(ws) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(ws, i)), H = (CAL_H1 - CAL_H0) * 60 * CAL_PX, t0 = today();
+  const placing = S.ui.placing && get('tasks', S.ui.placing);
+  const inWeek = items('tasks').filter(x => x.status !== 'done' && !x.repeat && ((x.on && x.on >= ws && x.on <= days[6] && !x.time) || !x.on));
+  const tray = inWeek.sort((a, b) => (a.on ? 0 : 1) - (b.on ? 0 : 1) || (a.on || '').localeCompare(b.on || '') || (b.created || 0) - (a.created || 0)).slice(0, 30);
+  const block = (top, h, cls, inner, attrs) => `<div class="cal-b ${cls}" style="top:${top}px;height:${Math.max(18, h)}px" ${attrs}>${inner}</div>`;
+  const col = d => {
+    const evs = eventsOn(d).filter(e => !e.allDay).map(e => { const s = londonMin(e.start), en = Math.max(s + 15, londonDay(new Date(e.end)) === d ? londonMin(e.end) : 1440);
+      if (en <= CAL_H0 * 60) return ''; const top = (Math.max(s, CAL_H0 * 60) - CAL_H0 * 60) * CAL_PX;
+      return block(top, (en - Math.max(s, CAL_H0 * 60)) * CAL_PX, 'ev', `<b>${esc(e.title)}</b><span>${hm(s)}</span>`, `data-act="evInfo" data-id="${esc(e.id)}" style="${e.color ? `--ev:${esc(e.color)}` : ''}"`); });
+    const tks = [...items('tasks').filter(x => !x.repeat && x.on === d && x.time), ...items('tasks').filter(x => x.repeat && x.time && occursOn(x, d) && !occSkipped(x, d))].map(x => {
+      const s = +x.time.slice(0, 2) * 60 + +x.time.slice(3, 5), len = x.est || 60, done = x.repeat ? occDone(x, d) : x.status === 'done';
+      return block((Math.max(s, CAL_H0 * 60) - CAL_H0 * 60) * CAL_PX, len * CAL_PX, 'tk' + (done ? ' done' : ''), `<b>${done ? '✓ ' : ''}${esc(x.title)}</b><span>${x.time}–${hm(s + len)}</span>`,
+        `data-act="itemMenu" data-id="${esc(x.id)}" data-d="${d}" draggable="true" data-drag="${esc(x.id)}"`); });
+    const now = d === t0 ? (() => { const n = londonMin(new Date().toISOString()); return n >= CAL_H0 * 60 ? `<div class="cal-now" style="top:${(n - CAL_H0 * 60) * CAL_PX}px"></div>` : ''; })() : '';
+    return `<div class="cal-col ${d === t0 ? 'today' : ''}" data-act="colClick" data-d="${d}" style="height:${H}px">${evs.join('')}${tks.join('')}${now}</div>`;
+  };
+  const allDay = d => [
+    ...items('goals').filter(g => g.kind === 'exam' && g.date === d).map(g => `<div class="cal-chip exam">Exam: ${esc(g.title.replace(/ exam$/, ''))}</div>`),
+    ...moodleDeadlines().filter(x => x.day === d && !moodleDone(x.cmid)).map(x => `<div class="cal-chip due">Due: ${esc(x.title)}</div>`),
+    ...eventsOn(d).filter(e => e.allDay).map(e => `<div class="cal-chip ev" data-act="evInfo" data-id="${esc(e.id)}">${esc(e.title)}</div>`),
+    ...items('tasks').filter(x => !x.repeat && x.status !== 'done' && x.on === d && !x.time).map(x => `<button class="cal-chip tk ${S.ui.placing === x.id ? 'sel' : ''}" data-act="pickPlace" data-id="${esc(x.id)}" draggable="true" data-drag="${esc(x.id)}">${esc(x.title)}</button>`)
+  ].join('');
+  const w = CAL.weeks[ws];
+  return `${placing ? `<div class="card" style="border-color:var(--accent);position:sticky;top:8px;z-index:6"><div class="row between wrap"><span><b>Tap a time</b> to place "${esc(placing.title)}"${placing.est ? ` (${fmtMin(placing.est)})` : ''}</span><button class="btn sm" data-act="cancelPlace">Cancel</button></div></div>` : ''}
+    <div class="cal-wrap"><div class="cal" style="--cols:7">
+      <div class="cal-gut"></div>${days.map(d => `<div class="cal-dh ${d === t0 ? 'today' : ''}"><b>${esc(DOW[weekday(d) - 1])}</b> ${+d.slice(8)}<div class="cal-ad">${allDay(d)}</div></div>`).join('')}
+      <div class="cal-gut">${Array.from({ length: CAL_H1 - CAL_H0 }, (_, i) => `<div style="height:${60 * CAL_PX}px">${String(CAL_H0 + i).padStart(2, '0')}:00</div>`).join('')}</div>${days.map(col).join('')}
+    </div></div>
+    <p class="tiny muted" style="margin:0">${CAL.err ? `<span style="color:var(--amber)">${esc(CAL.err)}</span>` : w ? `Google and Apple Calendar, live · updated ${esc(ago(new Date(w.at).toISOString()))}` : 'Loading your calendar…'} · <button class="btn ghost sm" style="padding:0;min-height:0" data-act="calRefresh">refresh</button></p>
+    <div class="card"><div class="head"><h3>To place</h3><span class="small muted">drag onto the calendar, or tap then tap a time</span></div>
+      ${tray.length ? `<div class="row wrap" style="gap:6px">${tray.map(x => `<button class="cal-chip tk ${S.ui.placing === x.id ? 'sel' : ''}" data-act="pickPlace" data-id="${esc(x.id)}" draggable="true" data-drag="${esc(x.id)}">${esc(x.title)}<span>${x.on ? esc(DOW[weekday(x.on) - 1]) : 'no day'}${x.est ? ' · ' + fmtMin(x.est) : ''}</span></button>`).join('')}</div>` : '<p class="muted small" style="margin:0">Everything this week has a time.</p>'}</div>`;
+}
+
 /* ================= views ================= */
 const route = () => location.hash.slice(1) || 'home';
 function nav() {
@@ -361,7 +455,7 @@ function nav() {
 }
 function itemRow(x, opts = {}) {
   const t = x.t, rem = remaining(t), g = t.goal && get('goals', t.goal);
-  const meta = [opts.showDay && x.d !== today() ? relDay(x.d) : '', x.late ? '<span style="color:var(--amber)">from ' + esc(relDay(t.on)) + '</span>' : '', x.rep ? repeatLabel(t.repeat) : '',
+  const meta = [t.time ? `<b>${esc(t.time)}</b>` : '', opts.showDay && x.d !== today() ? relDay(x.d) : '', x.late ? '<span style="color:var(--amber)">from ' + esc(relDay(t.on)) + '</span>' : '', x.rep ? repeatLabel(t.repeat) : '',
     t.est ? (rem < t.est && rem > 0 ? `${fmtMin(rem)} left of ${fmtMin(t.est)}` : fmtMin(t.est)) : '', t.due ? 'due ' + esc(relDay(t.due)) : '', g ? esc(g.title) : esc(areaOf(t.area).name),
     (t.notes || (t.checklist || []).length || (t.files || []).length) ? '📎' : ''].filter(Boolean).join(' · ');
   return `<div class="li ${x.done ? 'done' : ''}">
@@ -462,10 +556,12 @@ function planToday(day) {
       : `<div class="card"><div class="head"><h3>Habits</h3></div>${habitChips()}</div>`}`;
 }
 function planWeek() {
+  const wsx = addDays(weekStart(today()), 7 * S.ui.weekOff); loadEvents(wsx);
+  if (S.ui.weekView !== 'list') return `<div class="row between wrap"><div class="seg">${[[0, 'This week'], [1, 'Next week'], [2, 'In 2 weeks']].map(([k, l]) => `<button class="${S.ui.weekOff === k ? 'on' : ''}" data-act="weekOff" data-v="${k}">${l}</button>`).join('')}</div><button class="btn sm ghost" data-act="weekView" data-v="list">List view</button></div>${calGrid(wsx)}`;
   const ws = addDays(weekStart(today()), 7 * S.ui.weekOff), unplanned = items('tasks').filter(x => x.status !== 'done' && !x.on && !x.repeat);
   const days = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
   return `<div class="row between wrap"><div class="seg">${[[0, 'This week'], [1, 'Next week']].map(([k, l]) => `<button class="${S.ui.weekOff === k ? 'on' : ''}" data-act="weekOff" data-v="${k}">${l}</button>`).join('')}</div>
-      <button class="btn sm" data-act="planWeek">Plan unplanned (${unplanned.length})</button></div>
+      <div class="row"><button class="btn sm ghost" data-act="weekView" data-v="grid">Calendar view</button><button class="btn sm" data-act="planWeek">Plan unplanned (${unplanned.length})</button></div></div>
     ${days.map(d => { const its = dayItems(d), ex = items('goals').filter(g => g.kind === 'exam' && g.date === d), dl = moodleDeadlines().filter(x => x.day === d && !moodleDone(x.cmid)), fx = fixedOn(d);
       const mins = its.filter(x => !x.done).reduce((a, x) => a + (remaining(x.t) ?? 0), 0);
       return `<div class="card" style="${d === today() ? 'border-color:var(--accent)' : ''}"><div class="dayhead"><h3>${esc(fmtDay(d))}${d === today() ? ' · today' : ''}</h3><span class="small muted">${mins ? fmtMin(mins) + ' planned' : ''}</span></div>
@@ -600,6 +696,7 @@ function taskSheet(t) {
       <label class="f">Area<select id="t-area">${areaOpts(t.area)}</select></label>
       <label class="f">Goal<select id="t-goal">${goalOpts(t.goal)}</select></label>
       <label class="f">Do it on<input type="date" id="t-on" value="${esc(t.on || '')}"></label>
+      <label class="f">At (optional)<input type="time" id="t-time" step="900" value="${esc(t.time || '')}"></label>
       <label class="f">Due by<input type="date" id="t-due" value="${esc(t.due || '')}"></label>
       <label class="f">Time of day<select id="t-part">${[['', 'Any time'], ['morning', 'Morning'], ['afternoon', 'Afternoon'], ['evening', 'Evening']].map(([v, l]) => `<option value="${v}" ${(t.part || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">How long (minutes)<input type="number" id="t-est" min="0" step="5" value="${esc(t.est || '')}" placeholder="e.g. 120"></label>
@@ -622,7 +719,7 @@ function taskSheet(t) {
 function readTaskForm() {
   const e = S.ui.edit, title = $('#t-title').value.trim(); if (!title) { toast('Give the task a title.'); return null; }
   const rep = $('#t-rep').value;
-  Object.assign(e, { title, area: $('#t-area').value, goal: $('#t-goal').value || undefined, on: $('#t-on').value || undefined, due: $('#t-due').value || undefined,
+  Object.assign(e, { title, area: $('#t-area').value, goal: $('#t-goal').value || undefined, on: $('#t-on').value || undefined, time: ($('#t-on').value && $('#t-time').value) || undefined, due: $('#t-due').value || undefined,
     part: $('#t-part').value || undefined, est: Math.round(+$('#t-est').value || 0) || undefined, notes: $('#t-notes').value.trim() || undefined, star: $('#t-star').checked || undefined });
   e.checklist = (e.checklist || []).map((c, i) => ({ ...c, done: !!($(`.t-chk[data-i="${i}"]`) || {}).checked }));
   if (!e.checklist.length) delete e.checklist;
@@ -644,6 +741,7 @@ function itemMenu(t, d) {
       <div class="sect">Or</div>
       ${t.repeat ? `<button class="btn" data-act="skipOcc" data-id="${esc(t.id)}" data-d="${esc(d)}">Skip ${d === today() ? 'today' : esc(fmtDay(d))}</button><button class="btn" data-act="stopRepeatId" data-id="${esc(t.id)}">Stop repeating</button>`
         : isToday ? `<button class="btn" data-act="unplan" data-id="${esc(t.id)}">Remove from today (keep the task)</button>` : t.on ? `<button class="btn" data-act="unplan" data-id="${esc(t.id)}">Take it off ${esc(fmtDay(t.on))}</button>` : ''}
+      ${t.time && !t.repeat ? `<button class="btn" data-act="clearTime" data-id="${esc(t.id)}">Remove the time (keep it on ${esc(relDay(t.on))})</button>` : ''}
       <button class="btn ghost" data-act="openTask" data-id="${esc(t.id)}">Open details, notes and attachments</button>
     </div>`);
 }
@@ -731,7 +829,7 @@ const ACT = {
   },
   replaceToken() { cfg.token = ''; saveCfg(); S.err = null; location.hash = '#home'; render(); },
   forget() { cfg.token = ''; saveCfg(); try { localStorage.removeItem(CACHE_KEY); } catch (e) {} location.reload(); },
-  refresh() { refresh(); loadWeather(); },
+  refresh() { refresh(); loadWeather(); loadEvents(weekStart(today()), true); },
   theme(el) { cfg.theme = el.dataset.v; saveCfg(); render(); },
   planTab(el) { S.ui.planTab = el.dataset.v; if (location.hash !== '#plan') history.replaceState(null, '', '#plan'); render(); },
   weekOff(el) { S.ui.weekOff = +el.dataset.v; render(); },
@@ -865,6 +963,18 @@ const ACT = {
     toast('Saved.'); render();
   },
   tickMoodle(el) { tickMoodle(el.dataset.cmid); },
+  weekView(el) { S.ui.weekView = el.dataset.v; render(); },
+  calRefresh() { loadEvents(addDays(weekStart(today()), 7 * S.ui.weekOff), true); toast('Refreshing your calendar…'); },
+  pickPlace(el) { S.ui.placing = S.ui.placing === el.dataset.id ? null : el.dataset.id; render(); },
+  cancelPlace() { S.ui.placing = null; render(); },
+  colClick(el, e) { if (!S.ui.placing) return; const y = e.clientY - el.getBoundingClientRect().top; placeTask(S.ui.placing, el.dataset.d, CAL_H0 * 60 + y / CAL_PX - 15); },
+  clearTime(el) { const t = clone(task(el)); delete t.time; upsert('tasks', t); closeSheet(); toast('Time removed. It\'s still on ' + relDay(t.on) + '.'); render(); },
+  evInfo(el) {
+    const e = Object.values(CAL.weeks).flatMap(w => w.events).find(x => x.id === el.dataset.id); if (!e) return;
+    openSheet(`<div class="eyebrow">${esc(e.cal)} · ${e.source === 'google' ? 'Google Calendar' : 'Apple Calendar'}</div><h2 style="margin:4px 0 8px">${esc(e.title)}</h2>
+      <p class="small" style="margin:0">${e.allDay ? esc(fmtDay(e.start)) + ' · all day' : `${esc(fmtWhen(e.start))} – ${hm(londonMin(e.end))}`}</p>${e.location ? `<p class="small muted">${esc(e.location)}</p>` : ''}
+      <p class="tiny muted">Edit this event in ${e.source === 'google' ? 'Google' : 'Apple'} Calendar. Painless never changes your own calendars.</p>`);
+  },
   async checkNow() {
     if (LOCAL) { toast('Local test mode: not starting a real check.'); return; }
     S.checking = true; render();
@@ -892,6 +1002,9 @@ document.addEventListener('click', e => {
   e.stopPropagation();
   fn(el, e);
 });
+document.addEventListener('dragstart', e => { const el = e.target.closest && e.target.closest('[data-drag]'); if (el) { e.dataTransfer.setData('text/plain', el.dataset.drag); e.dataTransfer.effectAllowed = 'move'; S.ui.dragOff = el.classList.contains('cal-b') ? e.clientY - el.getBoundingClientRect().top : 0; } });
+document.addEventListener('dragover', e => { if (e.target.closest && e.target.closest('.cal-col')) e.preventDefault(); });
+document.addEventListener('drop', e => { const c = e.target.closest && e.target.closest('.cal-col'); if (!c) return; e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); if (!id) return; placeTask(id, c.dataset.d, CAL_H0 * 60 + (e.clientY - c.getBoundingClientRect().top - (S.ui.dragOff || 0)) / CAL_PX); });
 document.addEventListener('change', e => { if (e.target.id === 't-file' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; ACT.attach(f); } });
 document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.sec) S.ui.open[d.dataset.sec] = d.open; }, true);
 document.addEventListener('input', e => {
@@ -910,4 +1023,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) Objec
 
 if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
-refresh(S.loaded).then(loadWeather);
+refresh(S.loaded).then(() => { loadWeather(); loadEvents(weekStart(today())); });
