@@ -32,6 +32,8 @@ input,select,textarea{font-size:16px}
 .main{flex:1;min-width:0;max-width:920px;margin:0 auto;width:100%;
   padding:calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(100px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))}
 .rail{display:none}
+.brand{font:800 21px/1.12 Sora,Manrope,sans-serif;background:#100E0B;color:#fff;padding:14px 16px;border-radius:14px;width:fit-content;border:1px solid #ffffff1f}
+.brand b{color:#F5B82E;font-weight:800}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:space-around;
   padding:6px calc(8px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
   background:color-mix(in srgb,var(--bg) 90%,transparent);border-top:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
@@ -42,7 +44,8 @@ input,select,textarea{font-size:16px}
 @media (min-width:900px){
   .tabs{display:none}
   .rail{display:flex;flex-direction:column;gap:2px;width:232px;padding:30px 14px;border-right:1px solid var(--line);position:sticky;top:0;height:100dvh}
-  .rail .brand{font-family:var(--serif);font-size:22px;color:var(--text);margin:0 12px 24px}
+  .rail .brand{margin:0 8px 22px}
+  .main .brand{display:none}
   .rail a{padding:10px 12px;border-radius:12px}
   .rail a.on{background:var(--card);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
   .rail .sub{font-size:12px;color:var(--muted);margin:18px 12px 6px;letter-spacing:.06em;text-transform:uppercase}

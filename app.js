@@ -2,7 +2,7 @@
    Data lives in your PRIVATE repo (painless-data) and is read and saved through the
    GitHub API with a key kept on this device. This public code holds no personal data. */
 'use strict';
-const APP_VERSION = '2026.12.18-5'; // bump with CACHE in sw.js on every release
+const APP_VERSION = '2026.12.18-6'; // bump with CACHE in sw.js on every release
 const CFG_KEY = 'pp-config', CACHE_KEY = 'pp-cache2', TZ = 'Europe/London';
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && new URLSearchParams(location.search).has('local');
 
@@ -487,7 +487,7 @@ function nav() {
   const r = route().split('/')[0], tabs = [['home', 'Home'], ['plan', 'Plan'], ['goals', 'Goals'], ['areas', 'Areas'], ['settings', 'Settings']];
   const on = id => r === id || (id === 'areas' && (r === 'area' || r === 'uni'));
   $('#tabs').innerHTML = tabs.map(([id, l]) => `<a href="#${id}" class="${on(id) ? 'on' : ''}" ${on(id) ? 'aria-current="page"' : ''}>${icon(id)}<span>${l}</span></a>`).join('');
-  $('#rail').innerHTML = `<div class="brand">Painless Planner</div>${tabs.map(([id, l]) => `<a href="#${id}" class="${on(id) ? 'on' : ''}">${icon(id)}<span>${l}</span></a>`).join('')}
+  $('#rail').innerHTML = `${LOGO}${tabs.map(([id, l]) => `<a href="#${id}" class="${on(id) ? 'on' : ''}">${icon(id)}<span>${l}</span></a>`).join('')}
     <div class="sub">Areas</div>${shownAreas().map(a => `<a href="#area/${esc(a.id)}" class="${route() === 'area/' + a.id ? 'on' : ''}">${icon(a.icon)}<span>${esc(a.name)}</span></a>`).join('')}
     <div class="foot"><span class="sync"></span> ${esc(chipBalance().toLocaleString())} chips</div>`;
 }
@@ -511,8 +511,9 @@ function habitChips() {
   }).join('')}</div>`;
 }
 
+const LOGO = '<div class="brand" role="img" aria-label="Painless Planner">P<b>AI</b>NLESS<br>PLANNER</div>';
 function viewSetup() {
-  return `<div class="stack" style="max-width:560px">
+  return `<div class="stack" style="max-width:560px">${LOGO}
   <div><div class="eyebrow">Welcome</div><h1>Connect your data</h1></div>
   <div class="card stack">
     <p style="margin:0">Painless Planner reads your private <b>${esc(cfg.repo)}</b> repo on GitHub. It needs a <b>key</b> that you make once on each device. The key stays on this device only.</p>
